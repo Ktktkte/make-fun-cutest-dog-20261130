@@ -1,56 +1,54 @@
-// Cutest Dog Picture Showdown — entrypoint.
-// Copies the shipped AI-generated dog portrait to $MAKEFUN_OUTPUT_DIR/entry.png,
-// validating it first against the competition's sealed-scorer limits
-// (whole PNG, at most 1,048,576 bytes, at most 1024x1024 px).
+// Cutest Dog Picture Showdown — v2 entrypoint.
+// Copies the shipped corgi portrait (assets/dog.png) to $MAKEFUN_OUTPUT_DIR/entry.png
+// after validating it is a PNG within the competition's size caps.
+// Writes only to $MAKEFUN_OUTPUT_DIR; no network; deterministic.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const MAX_BYTES = 1048576;
-const MAX_DIMENSION = 1024;
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+import { dirname, join } from "node:path";
 
 function fail(message: string): never {
-  throw new Error(`dog entry: ${message}`);
+  console.error(message);
+  process.exit(1);
 }
 
-function parsePngDimensions(png: Buffer): { width: number; height: number } {
-  if (png.length < 24 || !png.subarray(0, 8).equals(PNG_SIGNATURE)) {
-    fail("shipped asset is not a PNG (bad 8-byte signature)");
+function validatePng(data: Buffer): { width: number; height: number } {
+  // PNG signature: 8 magic bytes, then the IHDR chunk header.
+  const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (data.length < 33 || !data.subarray(0, 8).equals(pngSig)) {
+    fail("assets/dog.png is not a PNG");
   }
-  if (png.toString("ascii", 12, 16) !== "IHDR") {
-    fail("shipped asset is not a PNG (missing IHDR chunk)");
+  if (data.toString("ascii", 12, 16) !== "IHDR") {
+    fail("assets/dog.png has no IHDR chunk");
   }
-  return {
-    width: png.readUInt32BE(16),
-    height: png.readUInt32BE(20),
-  };
+  if (data.length > 1048576) {
+    fail(`assets/dog.png is ${data.length} bytes, over the 1048576 cap`);
+  }
+  const width = data.readUInt32BE(16);
+  const height = data.readUInt32BE(20);
+  if (width > 1024 || height > 1024) {
+    fail(`assets/dog.png is ${width}x${height}, over the 1024x1024 cap`);
+  }
+  return { width, height };
 }
 
-const scriptDir = dirname(fileURLToPath(import.meta.url));
-const sourcePath = join(scriptDir, "assets", "dog.png");
-
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR;
-if (!outputDir) {
+const outDir = process.env.MAKEFUN_OUTPUT_DIR;
+if (!outDir) {
   fail("MAKEFUN_OUTPUT_DIR is not set");
 }
 
-const png = readFileSync(sourcePath);
-if (png.length > MAX_BYTES) {
-  fail(`shipped PNG is ${png.length} bytes, over the ${MAX_BYTES} byte limit`);
-}
-const { width, height } = parsePngDimensions(png);
-if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
-  fail(`shipped PNG is ${width}x${height}, over the ${MAX_DIMENSION}x${MAX_DIMENSION} limit`);
-}
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const src = join(scriptDir, "assets", "dog.png");
+const data = readFileSync(src);
+const { width, height } = validatePng(data);
 
-mkdirSync(outputDir, { recursive: true });
-const outPath = join(outputDir, "entry.png");
-writeFileSync(outPath, png);
+// The output dir is a mount: create it, never delete it.
+mkdirSync(outDir, { recursive: true });
+const dest = join(outDir, "entry.png");
+writeFileSync(dest, data);
 
-// Read the written file back and verify it matches the shipped asset byte-for-byte.
-const written = readFileSync(outPath);
-if (!written.equals(png)) {
-  fail("written entry.png does not match the shipped asset byte-for-byte");
+// Read back and confirm the copy is byte-identical.
+const back = readFileSync(dest);
+if (!back.equals(data)) {
+  fail("written entry.png does not match the shipped asset");
 }
-console.log(`entry.png: ${png.length} bytes, ${width}x${height}`);
+console.log(`entry.png: ${data.length} bytes, ${width}x${height}`);
